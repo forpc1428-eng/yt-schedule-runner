@@ -2,7 +2,8 @@ name: Public Flush Drive Queue to YouTube Schedule
 
 on:
   schedule:
-    - cron: "15 */2 * * *"
+    # Run hourly at an off-peak minute (:37) on unlimited free public Actions so YouTube cap clears asap
+    - cron: "37 * * * *"
   workflow_dispatch:
     inputs:
       test_ping:

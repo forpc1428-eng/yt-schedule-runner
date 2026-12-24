@@ -1,0 +1,71 @@
+name: Public Flush Drive Queue to YouTube Schedule
+
+on:
+  schedule:
+    - cron: "15 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      test_ping:
+        description: "Quick runner connectivity check only (skip flush)"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+
+jobs:
+  flush-queue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Verify Public Runner Active
+        if: ${{ github.event.inputs.test_ping == 'true' }}
+        run: echo "PUBLIC_RUNNER_ACTIVE"
+
+      - name: Checkout Private Autopilot State & Scripts
+        if: ${{ github.event.inputs.test_ping != 'true' }}
+        uses: actions/checkout@v4
+        with:
+          repository: forpc1428-eng/yt-cloud-autopilot
+          token: ${{ secrets.REPO_PAT }}
+          ref: main
+
+      - name: Setup Python
+        if: ${{ github.event.inputs.test_ping != 'true' }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        if: ${{ github.event.inputs.test_ping != 'true' }}
+        run: pip install -q -r cloud/requirements.txt
+
+      - name: Flush Drive Queue to YouTube Schedule
+        if: ${{ github.event.inputs.test_ping != 'true' }}
+        env:
+          YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+          GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
+          YOUTUBE_PRIVACY: scheduled
+        run: |
+          python -u cloud/autopilot.py --flush-only --no-llm
+
+      - name: Sync Flushed Schedule Back to Private Repo
+        if: ${{ always() && github.event.inputs.test_ping != 'true' }}
+        run: |
+          git config user.name "yt-autopilot-bot"
+          git config user.email "actions@github.com"
+          mkdir -p state/lanes
+          for p in state/history.json state/pending_yt_uploads.json state/lanes/; do
+            git add -f "$p" 2>/dev/null || true
+          done
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: flush Drive queue via public scheduler [skip ci]"
+            for k in 1 2 3 4 5; do
+              if ! git pull --rebase origin main; then
+                git rebase --abort || true
+                git fetch origin main
+                git merge -X ours --no-edit origin/main || true
+              fi
+              if git push; then break; fi
+              sleep $((k * 2))
+            done
+          fi

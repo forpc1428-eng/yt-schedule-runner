@@ -2,14 +2,29 @@ name: Public Unlimited 3D Roblox Autopilot
 
 on:
   schedule:
-    # Self-healing twice-daily check (7:00 AM IST & 7:00 PM IST) — finishes remaining Batch 2, then stocks 2/day when buffer < 60
+    # Self-healing twice-daily check (7:00 AM IST & 7:00 PM IST) — finishes remaining Batch 2, stocks 2/day, compiles Long Videos
     - cron: "30 1,13 * * *"
   workflow_dispatch:
     inputs:
       max_shorts:
-        description: "Max Shorts to render this run (1-8)"
+        description: "Max Shorts to render this run (1-10)"
         required: false
-        default: "4"
+        default: "6"
+        type: string
+      batch_lane:
+        description: "Parallel lane (0 = auto/sequential buffer, 1..5 = parallel lane)"
+        required: false
+        default: "0"
+        type: string
+      batch_phase:
+        description: "Batch Phase (2 = Batch 2 Shorts 41-80, auto = evergreen after 80)"
+        required: false
+        default: "2"
+        type: string
+      extra_evergreen:
+        description: "Extra brand-new AI Roblox Shorts to render after lane batch finishes"
+        required: false
+        default: "0"
         type: string
       resolution:
         description: "Target output resolution"
@@ -19,8 +34,12 @@ on:
         options: ["2k", "1080p"]
 
 concurrency:
-  group: yt-cloud-state-writer
+  group: yt-public-render-${{ github.event.inputs.batch_lane || '0' }}
   cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write
 
 jobs:
   produce-and-upload:
@@ -56,7 +75,7 @@ jobs:
           npm --prefix engine ci --silent
           npx --prefix engine remotion browser ensure
 
-      - name: Maintain Drive Buffer & Auto-Schedule YouTube Shorts
+      - name: Maintain Buffer or Run Parallel Lane (2K Pure Roblox -> Drive Shorts/ + YouTube)
         env:
           YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
           GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
@@ -68,6 +87,79 @@ jobs:
           YOUTUBE_PRIVACY: scheduled
           TARGET_RESOLUTION: ${{ github.event.inputs.resolution || '2k' }}
           MAX_SHORTS_PER_RUN: ${{ github.event.inputs.max_shorts || '4' }}
+          BATCH_LANE: ${{ github.event.inputs.batch_lane || '0' }}
+          BATCH_PHASE: ${{ github.event.inputs.batch_phase || '2' }}
+          EXTRA_EVERGREEN: ${{ github.event.inputs.extra_evergreen || '0' }}
           TARGET_BUFFER_SHORTS: "60"
         run: |
-          python -u cloud/maintain_buffer.py
+          if [ "${BATCH_LANE:-0}" = "0" ]; then
+            python -u cloud/maintain_buffer.py
+          else
+            git config user.name "yt-autopilot-bot"
+            git config user.email "actions@github.com"
+            COUNT="${MAX_SHORTS_PER_RUN:-6}"
+            i=1
+            while [ "$i" -le "$COUNT" ]; do
+              if [ "$i" -gt 1 ] && [ "${SECONDS:-0}" -gt 17400 ]; then
+                echo "Lane $BATCH_LANE hit 4h50m safety cap cleanly."
+                break
+              fi
+              LEFT=$(python -c "import sys; from pathlib import Path; sys.path.insert(0,'cloud'); from autopilot import _collect_done_items, is_topic_duplicate, load_json; hist=load_json(Path('state/history.json'),{}); done=_collect_done_items(hist); b2=load_json(Path('state/prescribed_batch_2.json'),[]); print(len([x for x in b2 if int(x.get('lane',0))==int('${BATCH_LANE}') and not is_topic_duplicate(x['topic']+' '+x['seo_title'], done)]))")
+              if [ "$LEFT" -eq 0 ]; then
+                echo "Lane $BATCH_LANE prescribed Batch 2 items complete!"
+                break
+              fi
+              python -u cloud/autopilot.py --no-llm --lane "$BATCH_LANE" --batch-phase "$BATCH_PHASE" --resolution "$TARGET_RESOLUTION" --scale "0.4"
+              for p in state/lanes/ state/previews/ logs/; do
+                git add -f "$p" 2>/dev/null || true
+              done
+              if ! git diff --cached --quiet; then
+                git commit -m "chore: public lane ${BATCH_LANE} short #${{ github.run_number }}.${i} [skip ci]"
+                for k in 1 2 3 4 5; do
+                  if ! git pull --rebase origin main; then
+                    git rebase --abort || true
+                    git fetch origin main
+                    git merge -X ours --no-edit origin/main || true
+                  fi
+                  if git push; then break; fi
+                  sleep $((k * 2))
+                done
+              fi
+              i=$((i + 1))
+            done
+
+            EXTRA="${EXTRA_EVERGREEN:-0}"
+            j=1
+            while [ "$j" -le "$EXTRA" ]; do
+              python -u cloud/autopilot.py --niche in_this_town --lane "$BATCH_LANE" --resolution "$TARGET_RESOLUTION" --scale "0.4"
+              for p in state/lanes/ state/previews/ logs/; do
+                git add -f "$p" 2>/dev/null || true
+              done
+              if ! git diff --cached --quiet; then
+                git commit -m "chore: public lane ${BATCH_LANE} extra short #${{ github.run_number }}.${j} [skip ci]"
+                for k in 1 2 3 4 5; do
+                  if ! git pull --rebase origin main; then
+                    git rebase --abort || true
+                    git fetch origin main
+                    git merge -X ours --no-edit origin/main || true
+                  fi
+                  if git push; then break; fi
+                  sleep $((k * 2))
+                done
+              fi
+              j=$((j + 1))
+            done
+          fi
+
+      - name: Auto-Trigger Long Video Compilation When Parallel Lanes Complete
+        if: always() && (github.event.inputs.batch_lane || '0') != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ACTIVE=$(gh api "repos/${{ github.repository }}/actions/workflows/render-batch-public.yml/runs?status=in_progress" --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length" 2>/dev/null || echo 1)
+          QUEUED=$(gh api "repos/${{ github.repository }}/actions/workflows/render-batch-public.yml/runs?status=queued" --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }})] | length" 2>/dev/null || echo 1)
+          echo "Other active parallel render lanes: active=$ACTIVE queued=$QUEUED"
+          if [ "${ACTIVE:-1}" -eq 0 ] && [ "${QUEUED:-1}" -eq 0 ]; then
+            echo "All parallel Short lanes finished — triggering Long Compilation Builder for remaining L14..L20!"
+            gh workflow run compile-long-videos.yml -f max_batches="20" || true
+          fi

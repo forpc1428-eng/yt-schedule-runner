@@ -1,23 +1,15 @@
 name: Public Unlimited 3D Roblox Autopilot
 
 on:
+  schedule:
+    # Self-healing twice-daily check (7:00 AM IST & 7:00 PM IST) — finishes remaining Batch 2, then stocks 2/day when buffer < 60
+    - cron: "30 1,13 * * *"
   workflow_dispatch:
     inputs:
-      batch_phase:
-        description: "Batch Phase (1 = Shorts 1-40, 2 = Shorts 41-80)"
+      max_shorts:
+        description: "Max Shorts to render this run (1-8)"
         required: false
-        default: "2"
-        type: choice
-        options: ["1", "2"]
-      count:
-        description: "Shorts per lane"
-        required: false
-        default: "8"
-        type: string
-      batch_lane:
-        description: "Parallel lane (0 = sequential, 1..5 = parallel)"
-        required: false
-        default: "0"
+        default: "4"
         type: string
       resolution:
         description: "Target output resolution"
@@ -25,6 +17,10 @@ on:
         default: "2k"
         type: choice
         options: ["2k", "1080p"]
+
+concurrency:
+  group: yt-cloud-state-writer
+  cancel-in-progress: false
 
 jobs:
   produce-and-upload:
@@ -60,44 +56,18 @@ jobs:
           npm --prefix engine ci --silent
           npx --prefix engine remotion browser ensure
 
-      - name: Run 2K Batch Render -> Drive + YouTube Schedule
+      - name: Maintain Drive Buffer & Auto-Schedule YouTube Shorts
         env:
           YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
           GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
           GEMINI_KEYS: ${{ secrets.GEMINI_KEYS }}
+          NVIDIA_KEYS: ${{ secrets.NVIDIA_KEYS }}
+          OPENROUTER_KEYS: ${{ secrets.OPENROUTER_KEYS }}
+          GROQ_KEYS: ${{ secrets.GROQ_KEYS }}
+          OPENAI_KEYS: ${{ secrets.OPENAI_KEYS }}
           YOUTUBE_PRIVACY: scheduled
           TARGET_RESOLUTION: ${{ github.event.inputs.resolution || '2k' }}
-          BATCH_COUNT: ${{ github.event.inputs.count || '8' }}
-          BATCH_LANE: ${{ github.event.inputs.batch_lane || '0' }}
-          BATCH_PHASE: ${{ github.event.inputs.batch_phase || '2' }}
+          MAX_SHORTS_PER_RUN: ${{ github.event.inputs.max_shorts || '4' }}
+          TARGET_BUFFER_SHORTS: "60"
         run: |
-          COUNT="${BATCH_COUNT:-8}"
-          LANE="${BATCH_LANE:-0}"
-          PHASE="${BATCH_PHASE:-2}"
-          git config user.name "yt-autopilot-bot"
-          git config user.email "actions@github.com"
-          i=1
-          while [ "$i" -le "$COUNT" ]; do
-            if [ "$i" -gt 1 ] && [ "${SECONDS:-0}" -gt 17400 ]; then
-              echo "Reached 4h50m safety cap cleanly."
-              break
-            fi
-            python -u cloud/autopilot.py --no-llm --lane "$LANE" --batch-phase "$PHASE" --resolution "${TARGET_RESOLUTION}" --scale "0.4"
-            mkdir -p logs state/previews state/lanes
-            for p in state/history.json state/pending_yt_uploads.json state/lanes/ logs/; do
-              git add -f "$p" 2>/dev/null || true
-            done
-            if ! git diff --cached --quiet; then
-              git commit -m "chore: public runner lane ${LANE} short #${{ github.run_number }}.${i} [skip ci]"
-              for k in 1 2 3 4 5; do
-                if ! git pull --rebase origin main; then
-                  git rebase --abort || true
-                  git fetch origin main
-                  git merge -X ours --no-edit origin/main || true
-                fi
-                if git push; then break; fi
-                sleep $((k * 2))
-              done
-            fi
-            i=$((i + 1))
-          done
+          python -u cloud/maintain_buffer.py

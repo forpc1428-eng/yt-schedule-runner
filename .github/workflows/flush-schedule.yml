@@ -12,6 +12,10 @@ on:
         type: choice
         options: ["false", "true"]
 
+concurrency:
+  group: yt-cloud-state-writer
+  cancel-in-progress: false
+
 jobs:
   flush-queue:
     runs-on: ubuntu-latest

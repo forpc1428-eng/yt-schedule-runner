@@ -59,7 +59,7 @@ jobs:
           git config user.name "yt-autopilot-bot"
           git config user.email "actions@github.com"
           mkdir -p state/lanes
-          for p in state/history.json state/pending_yt_uploads.json state/lanes/; do
+          for p in state/history.json state/pending_yt_uploads.json state/pending_long_uploads.json state/long_history.json state/lanes/; do
             git add -f "$p" 2>/dev/null || true
           done
           if ! git diff --cached --quiet; then

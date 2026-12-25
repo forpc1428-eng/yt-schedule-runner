@@ -86,11 +86,12 @@ jobs:
           OPENAI_KEYS: ${{ secrets.OPENAI_KEYS }}
           YOUTUBE_PRIVACY: scheduled
           TARGET_RESOLUTION: ${{ github.event.inputs.resolution || '2k' }}
+          RENDER_SCALE: "0.6"
           MAX_SHORTS_PER_RUN: ${{ github.event.inputs.max_shorts || '4' }}
           BATCH_LANE: ${{ github.event.inputs.batch_lane || '0' }}
           BATCH_PHASE: ${{ github.event.inputs.batch_phase || '2' }}
           EXTRA_EVERGREEN: ${{ github.event.inputs.extra_evergreen || '0' }}
-          TARGET_BUFFER_SHORTS: "60"
+          TARGET_BUFFER_SHORTS: "30"
         run: |
           if [ "${BATCH_LANE:-0}" = "0" ]; then
             python -u cloud/maintain_buffer.py
@@ -109,7 +110,7 @@ jobs:
                 echo "Lane $BATCH_LANE prescribed Batch 2 items complete!"
                 break
               fi
-              python -u cloud/autopilot.py --no-llm --lane "$BATCH_LANE" --batch-phase "$BATCH_PHASE" --resolution "$TARGET_RESOLUTION" --scale "0.4"
+              python -u cloud/autopilot.py --no-llm --lane "$BATCH_LANE" --batch-phase "$BATCH_PHASE" --resolution "$TARGET_RESOLUTION" --scale "0.6"
               for p in state/lanes/ state/previews/ logs/; do
                 git add -f "$p" 2>/dev/null || true
               done
@@ -131,7 +132,7 @@ jobs:
             EXTRA="${EXTRA_EVERGREEN:-0}"
             j=1
             while [ "$j" -le "$EXTRA" ]; do
-              python -u cloud/autopilot.py --niche in_this_town --lane "$BATCH_LANE" --resolution "$TARGET_RESOLUTION" --scale "0.4"
+              python -u cloud/autopilot.py --niche in_this_town --lane "$BATCH_LANE" --resolution "$TARGET_RESOLUTION" --scale "0.6"
               for p in state/lanes/ state/previews/ logs/; do
                 git add -f "$p" 2>/dev/null || true
               done

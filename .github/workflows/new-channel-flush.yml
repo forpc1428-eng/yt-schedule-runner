@@ -15,17 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Check Channel 2 Token Secret Configured
-        env:
-          HAS_CH2: ${{ secrets.YOUTUBE_TOKEN_CH2_JSON != '' }}
-        run: |
-          if [ "$HAS_CH2" != "true" ]; then
-            echo "YOUTUBE_TOKEN_CH2_JSON not configured yet — skipping cleanly."
-            exit 0
-          fi
-
       - name: Checkout Private Autopilot State & Scripts
-        if: ${{ secrets.YOUTUBE_TOKEN_CH2_JSON != '' }}
         uses: actions/checkout@v4
         with:
           repository: forpc1428-eng/yt-cloud-autopilot
@@ -33,27 +23,28 @@ jobs:
           ref: main
 
       - name: Setup Python
-        if: ${{ secrets.YOUTUBE_TOKEN_CH2_JSON != '' }}
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Install Python dependencies
-        if: ${{ secrets.YOUTUBE_TOKEN_CH2_JSON != '' }}
         run: pip install -q -r cloud/requirements.txt
 
       - name: Flush Exact 30 (20 Shorts + 10 Longs) to Channel 2 Schedule
-        if: ${{ secrets.YOUTUBE_TOKEN_CH2_JSON != '' }}
         env:
           YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_CH2_JSON }}
           GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
           STATE_SUBDIR: "ch2"
           YOUTUBE_PRIVACY: scheduled
         run: |
+          if [ -z "${YOUTUBE_TOKEN_JSON:-}" ]; then
+            echo "YOUTUBE_TOKEN_CH2_JSON not set — skipping cleanly."
+            exit 0
+          fi
           python -u cloud/autopilot.py --flush-only --no-llm
 
       - name: Sync Channel 2 Flushed Schedule Back to Private Repo
-        if: ${{ always() && secrets.YOUTUBE_TOKEN_CH2_JSON != '' }}
+        if: always()
         run: |
           git config user.name "yt-autopilot-bot"
           git config user.email "actions@github.com"
